@@ -139,6 +139,13 @@ func FindProjectByPath(path string) (Project, bool) {
 			return proj, true
 		}
 	}
+	// macOS /var and user symlinks make one directory have several paths.
+	want := canonicalPath(path)
+	for _, proj := range projects.Projects {
+		if canonicalPath(proj.Path) == want {
+			return proj, true
+		}
+	}
 	return Project{}, false
 }
 
@@ -183,4 +190,13 @@ func RemoveProject(name string) error {
 	}
 	projects.Projects = out
 	return SaveProjects(projects)
+}
+
+// canonicalPath resolves symlinks, keeping path when it cannot be resolved.
+func canonicalPath(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path
+	}
+	return resolved
 }

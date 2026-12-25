@@ -77,7 +77,7 @@ func ResolveProject(args []string, pathFlag string) (name, path string, err erro
 	// basename as a last resort.
 	if !explicitName {
 		if proj, ok := config.FindProjectByPath(path); ok {
-			name = proj.Name
+			name, path = proj.Name, proj.Path
 		} else {
 			name = filepath.Base(cwdAbs)
 		}

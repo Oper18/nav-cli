@@ -100,7 +100,7 @@ func TestResolveProjectNoNameNoRegisteredPathFallsBackToBasename(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
 	repoDir := t.TempDir()
-	absRepoDir, _ := filepath.Abs(repoDir)
+	absRepoDir, _ := filepath.EvalSymlinks(repoDir)
 	chdir(t, repoDir)
 
 	name, path, err := ResolveProject(nil, "")
@@ -112,5 +112,26 @@ func TestResolveProjectNoNameNoRegisteredPathFallsBackToBasename(t *testing.T) {
 	}
 	if path != absRepoDir {
 		t.Errorf("path = %q, want %q", path, absRepoDir)
+	}
+}
+
+func TestResolveProjectThroughSymlinkKeepsOneProject(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	realDir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ResolveProject([]string{"myproj"}, link); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, realDir)
+
+	name, path, err := ResolveProject(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "myproj" || path != link {
+		t.Errorf("resolved %q at %q, want myproj at %q", name, path, link)
 	}
 }
