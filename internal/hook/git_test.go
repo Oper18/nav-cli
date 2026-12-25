@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 func testConfig() *config.Config {

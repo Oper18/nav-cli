@@ -1,0 +1,19 @@
+.nav/
+
+# build output
+/nav
+/main
+/main_test
+/out/
+
+# local tools and notes
+.claude/
+.cursor/
+.opencode/
+.qwen/
+/posts/
+/post_1.txt
+/reports/
+/thoughts/
+/nav-metrics-collection.md
+/usefull_scripts.md

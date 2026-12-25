@@ -7,7 +7,7 @@ package db
 import (
 	"context"
 
-	"nav/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
 )
 
 // Client is the domain-level database client. It holds a pointer to the

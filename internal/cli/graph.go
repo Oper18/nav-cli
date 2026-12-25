@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nav/internal/db"
-	"nav/internal/services"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/services"
 )
 
 var (

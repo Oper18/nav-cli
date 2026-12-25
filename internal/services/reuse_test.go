@@ -3,9 +3,9 @@ package services
 import (
 	"testing"
 
-	"nav/internal/db"
-	"nav/internal/db/qdrant"
-	"nav/internal/parser"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 func TestManifestMatchesOnlyEqualEmbeddedHash(t *testing.T) {

@@ -3,7 +3,7 @@ package services
 import (
 	"testing"
 
-	"nav/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
 )
 
 func hit(branch, file, symbol string, score float32) qdrant.Hit {

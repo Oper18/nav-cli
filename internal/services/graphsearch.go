@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"nav/internal/db"
-	"nav/internal/hook"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/hook"
 )
 
 // identifierPattern matches code-identifier-shaped tokens (letters, digits,

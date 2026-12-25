@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"nav/internal/db"
+	"github.com/Oper18/nav-cli/internal/db"
 )
 
 func seedTinyGraph(t *testing.T, sdb *db.DB) {

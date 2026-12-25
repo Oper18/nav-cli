@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"nav/config"
-	"nav/internal/db"
-	"nav/internal/hook"
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/hook"
 )
 
 // DeleteProject permanently removes every trace of project nav knows about:

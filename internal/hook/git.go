@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 // The shebang must stay on line 1 for the OS to recognize this as a bash

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/services"
 	"github.com/spf13/cobra"
-	"nav/internal/db/qdrant"
-	"nav/internal/services"
 )
 
 var (

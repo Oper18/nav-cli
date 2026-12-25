@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sort"
 
-	"nav/config"
-	"nav/internal/db"
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/db"
 )
 
 // ProjectStatus pairs one registered project's projects.yaml entry with its

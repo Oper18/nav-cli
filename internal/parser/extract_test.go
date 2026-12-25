@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,5 +61,26 @@ func TestExtractSymbolsGo(t *testing.T) {
 	}
 	if cst.StartLine != 3 {
 		t.Errorf("const StartLine = %d, want 3", cst.StartLine)
+	}
+}
+
+func TestExtractSymbolsNumbersDuplicateNames(t *testing.T) {
+	repo := t.TempDir()
+	src := "def run():\n    a = 1\n    return a\n\n\ndef run():\n    b = 2\n    return b\n"
+	if err := os.WriteFile(filepath.Join(repo, "a.py"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	syms, err := ExtractSymbols(context.Background(), repo, "a.py", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, s := range syms {
+		names = append(names, s.Symbol)
+	}
+	if got := strings.Join(names, ","); got != "run,run#2" {
+		t.Errorf("symbols = %q, want %q", got, "run,run#2")
 	}
 }

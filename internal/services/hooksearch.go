@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"nav/internal/hook"
+	"github.com/Oper18/nav-cli/internal/hook"
 )
 
 // SyncBeforeSearch runs the lazy sync in-process (not as a separate `nav

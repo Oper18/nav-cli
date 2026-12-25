@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 // resetDeleteFlags restores the delete command's package-level flag

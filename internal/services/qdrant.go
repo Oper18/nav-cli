@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 const (

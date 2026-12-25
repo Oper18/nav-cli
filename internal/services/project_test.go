@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 // chdir switches the process's working directory to dir for the duration of

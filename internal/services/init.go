@@ -3,7 +3,7 @@ package services
 import (
 	"fmt"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 // PrepareInit bootstraps the ~/.nav-cli config directory (creating it and
@@ -36,11 +36,13 @@ type InitOptions struct {
 	QdrantAPIKey     string
 }
 
-// ApplyInit stores the given credential overrides and returns the config
-// directory path. QdrantHost is accepted for symmetry with the interactive
-// prompt but, matching existing behaviour, is not persisted — nav has no
-// config.Save for the main config file today, only for credentials.
+// ApplyInit stores the given overrides and returns the config directory.
 func ApplyInit(overrides InitOptions) (dir string, err error) {
+	if overrides.QdrantHost != "" {
+		if err := SetConfigKey("qdrant.host", overrides.QdrantHost); err != nil {
+			return "", fmt.Errorf("saving qdrant host: %w", err)
+		}
+	}
 	creds, err := config.LoadCredentials()
 	if err != nil {
 		return "", fmt.Errorf("loading credentials: %w", err)

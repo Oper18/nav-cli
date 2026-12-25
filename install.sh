@@ -1,4 +1,4 @@
 #!/bin/bash
 
-go build -o nav ./cmd/main.go
-mv nav ~/.local/bin/
+# Build the package, not main.go, so Go stamps the git version into nav.
+go build -trimpath -o ~/.local/bin/nav ./cmd/nav

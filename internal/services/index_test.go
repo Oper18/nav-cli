@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 func TestEmbedBatchesConcurrentlyRespectsConcurrencyLimit(t *testing.T) {
@@ -216,4 +219,20 @@ func containsPath(paths []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestLegacyIndexedRequiresSameFile(t *testing.T) {
+	a := mkSymbol("Meta", "class Meta: pass")
+	a.FilePath = "a.py"
+	c := a
+	c.FilePath = "c.py"
+	stored := map[string]qdrant.Point{
+		qdrant.LegacyID("main", "Meta", 0): {Payload: qdrant.Payload{FilePath: "a.py"}},
+	}
+
+	got := dropLegacyIndexed("main", []parser.Symbol{a, c}, stored)
+
+	if len(got) != 1 || got[0].FilePath != "c.py" {
+		t.Errorf("kept = %v, want only c.py", got)
+	}
 }

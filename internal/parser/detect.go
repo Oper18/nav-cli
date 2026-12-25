@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 // Language constants

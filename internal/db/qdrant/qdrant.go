@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 
 	sdk "github.com/qdrant/go-client/qdrant"
 )
@@ -46,7 +46,7 @@ type Payload struct {
 }
 
 // Point is a single upsert payload. ID is the sha256 hex digest of
-// (branch, symbol, chunk) — use ID() to compute it.
+// (branch, file, symbol, chunk) — use ID() to compute it.
 type Point struct {
 	ID      string
 	Vector  []float32
@@ -79,13 +79,12 @@ func (c *Client) Close() error {
 	return c.sdk.Close()
 }
 
-// ID returns the sha256 hex digest of (branch, symbol, chunk), with components
-// separated by a NUL byte to avoid collisions across their boundaries. The
-// chunk index keeps the several chunks of a split symbol from colliding while
-// remaining deterministic, so re-indexing overwrites a chunk in place.
-func ID(branch, symbol string, chunk int) string {
+// ID hashes the NUL-separated branch, file, symbol and chunk index.
+func ID(branch, file, symbol string, chunk int) string {
 	h := sha256.New()
 	h.Write([]byte(branch))
+	h.Write([]byte{0})
+	h.Write([]byte(file))
 	h.Write([]byte{0})
 	h.Write([]byte(symbol))
 	h.Write([]byte{0})
@@ -362,7 +361,7 @@ func (c *Client) Search(ctx context.Context, collection string, vector []float32
 	for _, sp := range scored {
 		payload := payloadFromValueMap(sp.GetPayload())
 		hits = append(hits, Hit{
-			ID:      ID(payload.Branch, payload.Symbol, payload.ChunkNumber),
+			ID:      ID(payload.Branch, payload.FilePath, payload.Symbol, payload.ChunkNumber),
 			Score:   sp.GetScore(),
 			Payload: payload,
 		})
@@ -563,4 +562,15 @@ func (c *Client) Retrieve(ctx context.Context, collection string, ids []string) 
 		}
 	}
 	return out, nil
+}
+
+// LegacyID is the pre-file-path point ID, still present in older indexes.
+func LegacyID(branch, symbol string, chunk int) string {
+	h := sha256.New()
+	h.Write([]byte(branch))
+	h.Write([]byte{0})
+	h.Write([]byte(symbol))
+	h.Write([]byte{0})
+	h.Write([]byte(strconv.Itoa(chunk)))
+	return hex.EncodeToString(h.Sum(nil))
 }

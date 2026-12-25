@@ -14,6 +14,7 @@ CLI tool for parsing source code repositories into semantically rich, searchable
 - [Config Directory Layout](#config-directory-layout)
 - [Code Unit Schema](#code-unit-schema)
 - [Text Representation](#text-representation)
+- [Installation](#installation)
 - [Initialization](#initialization)
 - [Command Reference](#command-reference)
 - [Language Support](#language-support)
@@ -29,7 +30,7 @@ CLI tool for parsing source code repositories into semantically rich, searchable
 ## Overview
 
 ```
-nav index --project mokosh --path ~/work/mokosh
+nav index mokosh --path ~/work/mokosh
 ```
 
 This single command:
@@ -44,7 +45,7 @@ This single command:
 After indexing, `nav search` lets you query the index in plain language:
 
 ```
-nav search --project mokosh "password hashing and user creation"
+nav search "password hashing and user creation" mokosh
 ```
 
 The git hook updates only the symbols touched by a commit, so incremental cost is low. The Claude Code hook intercepts every user prompt, runs a `nav search` against it, and prepends the top-K results to the assistant context.
@@ -57,7 +58,7 @@ The git hook updates only the symbols touched by a commit, so incremental cost i
 ┌──────────────────────────────────────────────────────┐
 │                      nav CLI                         │
 │  cmd/                                                │
-│    main.go  →  internal/cli/                         │
+│    nav/main.go → internal/cli/                       │
 │                  root.go   index.go   search.go      │
 │                  hook.go   sync.go    config.go      │
 └──────────────┬───────────────────────────────────────┘
@@ -113,7 +114,7 @@ Query string
 ```
 nav/
 ├── cmd/
-│   └── main.go                    # entry point → cli.Execute()
+│   └── nav/main.go                # entry point → cli.Execute()
 │
 ├── internal/
 │   ├── cli/
@@ -194,57 +195,51 @@ time).
 
 ```yaml
 qdrant:
-  url: http://localhost:6333
-  api_key: ""                    # leave empty for local unauthenticated instance
+  host: localhost
+  port: 6334                     # gRPC port
+  use_tls: false
 
 llm:
-  provider: openrouter
-  model: qwen/qwen3-coder        # default summarisation model
+  model: qwen/qwen3-coder        # summarisation model
   readme_model: qwen/qwen3-coder # model used to generate the project README
   fallback_models:
     - mistralai/devstral-2
     - meta-llama/llama-3.3-70b-instruct
-  request_timeout: 60            # timeout (in seconds) for LLM requests
-  readme_timeout: 300            # timeout (in seconds) for README generation
+  request_timeout: 60            # seconds
+  readme_timeout: 300            # seconds
 
 embedding:
-  provider: nvidia               # nvidia | qwen | openai
-  model: nvidia/nemotron-embed-vl-1b-v2
-  dimension: 1024                # must match the Qdrant collection
-  request_timeout: 120           # timeout (in seconds) for embedding requests (useful for large projects)
+  model: qwen/qwen3-embedding-8b
+  dimension: 4096                # must match the Qdrant collection
+  max_tokens: 8192               # larger symbols are split into chunks
+  request_timeout: 120           # seconds
 
 search:
-  threshold: 0.4                 # default --threshold for `nav search`; tune to your embedding model's score range
+  threshold: 0.4                 # default --threshold for `nav search`
 
 indexing:
-  concurrency: 4                 # parallel symbol processing goroutines
+  concurrency: 4
   skip_patterns:                 # glob patterns relative to repo root
-	- vendor/**
-	- node_modules/**
-	- **/*_test.go
-	- **/*.pb.go
-	- dist/**
-	- venv/**
-	- .venv/**
-	- env/**
-	- .env/**
-	- virtualenv/**
-	- **/site-packages/**
-	- **/__pycache__/**
-  min_lines: 3                   # skip symbols shorter than N lines
+    - "vendor/**"
+    - "node_modules/**"
+    - "**/*_test.go"
+    - "**/*.pb.go"
+    - "dist/**"
+    - "venv/**"
+    - ".venv/**"
+    - "**/__pycache__/**"
 
 hooks:
   git_skip_env: NAV_SKIP         # env var checked by the pre-commit hook
-  prompt_timeout_sec: 60         # UserPromptSubmit hook timeout, shared by every code agent
-  claude_top_k: 5                # how many results to inject into Claude context
+  prompt_timeout_sec: 60         # UserPromptSubmit hook timeout
+  claude_top_k: 5                # results injected into Claude context
 ```
 
 ### `credentials`
 
 ```
 OPENROUTER_API_KEY=sk-or-...
-NVIDIA_API_KEY=nvapi-...
-OPENAI_API_KEY=sk-...
+QDRANT_API_KEY=...               # optional
 ```
 
 Loaded automatically at startup. Never written by `nav config set` — edit by hand or use `nav config set-key`.
@@ -372,22 +367,41 @@ The text block is also stored in `payload.text` so search results can be display
 
 ---
 
+## Installation
+
+nav needs cgo (for tree-sitter), so building it requires a C compiler.
+
+With Go 1.25 or newer:
+
+```bash
+go install github.com/Oper18/nav-cli/cmd/nav@latest
+```
+
+Or download a binary for Linux (x86-64, ARM64) or macOS (ARM64) from the
+[releases page](https://github.com/Oper18/nav-cli/releases), then:
+
+```bash
+chmod +x nav-linux-amd64
+mv nav-linux-amd64 ~/.local/bin/nav
+```
+
+`nav --version` prints the installed version.
+
+---
+
 ## Initialization
 
 ```
 nav init
 ```
 
-On first run, bootstraps `~/.nav-cli/` and prompts for:
+Creates `~/.nav-cli/` with a default `config.yaml` and prompts for:
 
-- Qdrant URL (default: `http://localhost:6333`)
-- Qdrant API key (optional)
-- Default LLM model
-- Default embedding provider + model
+- Qdrant host (default: `localhost`; the gRPC port is `qdrant.port`, 6334)
 - OpenRouter API key
-- Embedding provider API key
+- Qdrant API key (optional)
 
-Re-running `init` is safe — existing values are never overwritten.
+Re-running `init` is safe: an empty answer keeps the stored value.
 
 ---
 
@@ -401,39 +415,41 @@ Bootstrap `~/.nav-cli/` config directory. Safe to re-run.
 
 ### `nav index`
 
-Parse a repository and (re-)index all symbols into Qdrant.
+Parse a repository and index its symbols into Qdrant.
 
 ```
-nav index --project <name> --path <repo-root> [flags]
+nav index [project] [flags]
 ```
+
+The project name defaults to the basename of the current directory.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--project` | required | logical project name, used as Qdrant collection prefix |
-| `--path` | required | absolute or relative path to the repository root |
-| `--concurrency` | 4 | parallel goroutines for LLM + embedding calls |
-| `--dry-run` | false | parse and extract symbols, skip LLM and Qdrant writes |
-| `--force` | false | re-index all symbols even if `last_modified` is unchanged |
-| `--lang` | auto | restrict to a single language (`go`, `python`, `typescript`, …) |
+| `--path` | project's registered path, or cwd | repository root |
+| `--concurrency` | 4 | number of concurrent LLM requests |
+| `--dry-run` | false | parse and extract symbols without indexing |
+| `--force`, `--yes` | false | replace an existing index without asking |
+| `--extend` | false | only add symbols the index doesn't have yet |
+| `--lang` | all | only index files of this language |
 | `--collection` | nav_\<project\> | override Qdrant collection name |
-| `--ignore-dir` | none | directories to exclude from indexing (can be specified multiple times) |
+| `--ignore-dir` | none | directory to exclude (repeatable) |
 
-Full reindex of a project:
+Full index of a project:
 
 ```bash
-nav index --project mokosh --path ~/work/mokosh
+nav index mokosh --path ~/work/mokosh
 ```
 
 Dry-run to inspect what would be indexed:
 
 ```bash
-nav index --project mokosh --path ~/work/mokosh --dry-run
+nav index mokosh --path ~/work/mokosh --dry-run
 ```
 
-Skip indexing specific directories using --ignore-dir (can be used multiple times):
+Skip specific directories:
 
 ```bash
-nav index --project mokosh --path ~/work/mokosh --ignore-dir vendor --ignore-dir dist
+nav index mokosh --path ~/work/mokosh --ignore-dir vendor --ignore-dir dist
 ```
 
 ---
@@ -443,23 +459,24 @@ nav index --project mokosh --path ~/work/mokosh --ignore-dir vendor --ignore-dir
 Search indexed symbols by semantic similarity.
 
 ```
-nav search --project <name> <query> [flags]
+nav search <query> [project] [flags]
 ```
 
 | Flag | Default | Description |
 |---|---|---|
-| `--project` | required | project to search |
+| `--path` | project's registered path, or cwd | repository root |
+| `--branch` | current branch and its ancestors | search exactly this branch |
 | `--top` | 5 | number of results to return |
 | `--type` | all | filter by symbol type: `function`, `method`, `class`, … |
 | `--lang` | all | filter by language |
-| `--layer` | all | filter by layer: `service`, `controller`, … |
-| `--json` | false | output results as JSON instead of human-readable text |
-| `--threshold` | `search.threshold` in config.yaml (0.4) | minimum cosine similarity score |
+| `--json` | false | output results as JSON |
+| `--threshold` | `search.threshold` in config.yaml (0.4) | minimum similarity score |
+| `--collection` | nav_\<project\> | override Qdrant collection name |
 
 ```bash
-nav search --project mokosh "password hashing"
-nav search --project mokosh "email delivery" --type method --top 3
-nav search --project mokosh "database connection pool" --json
+nav search "password hashing" mokosh
+nav search "email delivery" mokosh --type method --top 3
+nav search "database connection pool" mokosh --json
 ```
 
 ---
@@ -577,28 +594,27 @@ Languages are detected by file extension and optional shebang inspection. Tree-s
 | JavaScript | `.js`, `.jsx` | function, method, class, arrow function |
 | Rust | `.rs` | function, method, struct, enum, trait impl |
 | Java | `.java` | method, class, interface |
-| C / C++ | `.c`, `.cpp`, `.h` | function, struct |
 | Ruby | `.rb` | method, class, module |
 
-Additional languages can be added by dropping a tree-sitter grammar binding and a query file into `internal/parser/queries/<lang>.scm`.
+Additional languages need a tree-sitter grammar binding and a query in `internal/parser/queries.go`.
 
 ### Tree-sitter query files
 
-Each language ships a `.scm` query that captures named symbols. Example for Go (`queries/go.scm`):
+Each language has a query that captures named symbols. Example for Go:
 
 ```scheme
 (function_declaration
-  name: (identifier) @symbol.name
-  parameters: (parameter_list) @symbol.params
-  result: (_)? @symbol.return
-  body: (block) @symbol.body) @symbol.definition
+  name: (identifier) @name
+  parameters: (parameter_list) @params
+  result: (_)? @result
+  body: (block) @body) @definition
 
 (method_declaration
-  receiver: (parameter_list) @symbol.receiver
-  name: (field_identifier) @symbol.name
-  parameters: (parameter_list) @symbol.params
-  result: (_)? @symbol.return
-  body: (block) @symbol.body) @symbol.definition
+  receiver: (parameter_list) @receiver
+  name: (field_identifier) @name
+  parameters: (parameter_list) @params
+  result: (_)? @result
+  body: (block) @body) @definition
 ```
 
 ---
@@ -696,7 +712,7 @@ type, language, layer, file_path, project, last_modified
 ### Search with filters
 
 ```bash
-nav search --project mokosh "authentication" --type method --layer service
+nav search "authentication" mokosh --type method
 ```
 
 Translates to a Qdrant filtered search:
@@ -706,7 +722,6 @@ Translates to a Qdrant filtered search:
   "filter": {
     "must": [
       {"key": "type",    "match": {"value": "method"}},
-      {"key": "layer",   "match": {"value": "service"}},
       {"key": "project", "match": {"value": "mokosh"}}
     ]
   },
@@ -720,11 +735,13 @@ Translates to a Qdrant filtered search:
 ```bash
 docker run -d --name qdrant \
   -p 6333:6333 \
+  -p 6334:6334 \
   -v ~/.nav-cli/qdrant_storage:/qdrant/storage \
   qdrant/qdrant
 ```
 
-Or point `qdrant.url` at any Qdrant Cloud instance.
+nav connects over gRPC (port 6334). `podman` works in place of `docker`. To use
+Qdrant Cloud, set `qdrant.host`, `qdrant.use_tls` and the Qdrant API key.
 
 ---
 
@@ -800,7 +817,7 @@ re-index.
 ### Installation
 
 ```bash
-nav hook install --type git --project mokosh --path ~/work/mokosh
+nav hook install --type git --path ~/work/mokosh
 ```
 
 This writes `.git/hooks/pre-commit`, `.git/hooks/post-merge`,
@@ -872,7 +889,7 @@ This is the equivalent of `--no-verify` for nav. Commits made with `NAV_SKIP=1` 
 ### Replaying skipped commits
 
 ```bash
-nav sync --project mokosh --path ~/work/mokosh --since HEAD~5
+nav sync mokosh --path ~/work/mokosh --since HEAD~5
 ```
 
 `sync` replays any commits that the hook did not process by walking the git log and upserting symbols from changed files.
@@ -913,7 +930,7 @@ Claude starts oriented in the codebase before it reads a single file.
 ### Installation
 
 ```bash
-nav hook install --type claude --project mokosh
+nav hook install mokosh --type claude
 ```
 
 This writes the hook entry into `.claude/settings.json` in the current working directory (or globally to `~/.claude/settings.json` if `--global` is passed):
@@ -987,7 +1004,7 @@ field on an already-installed hook, so it doesn't just no-op.
 ### Uninstallation
 
 ```bash
-nav hook uninstall --type claude --project mokosh
+nav hook uninstall --type claude
 ```
 
 Removes the hook entry from `.claude/settings.json`. Does not touch the Qdrant index.
@@ -998,7 +1015,7 @@ Removes the hook entry from `.claude/settings.json`. Does not touch the Qdrant i
 
 ### Prerequisites
 
-- Go 1.22+
+- Go 1.25+
 - CGo enabled (required by `go-tree-sitter`)
 - A running Qdrant instance (see [Qdrant setup](#qdrant-setup-local))
 - An OpenRouter API key
@@ -1006,18 +1023,18 @@ Removes the hook entry from `.claude/settings.json`. Does not touch the Qdrant i
 ### Build
 
 ```bash
-git clone https://github.com/your-org/nav
-cd nav
-go build -o nav ./cmd
+git clone https://github.com/Oper18/nav-cli
+cd nav-cli
+go build -o nav ./cmd/nav
 ```
 
 ### First run
 
 ```bash
 ./nav init
-./nav index --project myproject --path ~/work/myproject --dry-run
-./nav index --project myproject --path ~/work/myproject
-./nav search --project myproject "http request handling"
+./nav index myproject --path ~/work/myproject --dry-run
+./nav index myproject --path ~/work/myproject
+./nav search "http request handling" myproject
 ```
 
 ### Key dependencies
@@ -1036,11 +1053,11 @@ go build -o nav ./cmd
 
 ### Adding a new language
 
-1. Add a tree-sitter grammar binding to `go.mod` (e.g. `github.com/smacker/go-tree-sitter/python`).
-2. Create `internal/parser/queries/<lang>.scm` with capture patterns for the symbol types you want.
-3. Register the language in `internal/parser/detect.go` (extension → language handle mapping).
-4. Add the language to the extraction switch in `internal/parser/extract.go`.
-5. Add a test fixture under `internal/parser/testdata/<lang>/`.
+1. Import a grammar from `github.com/smacker/go-tree-sitter` and return it in
+   `getLanguage` (`internal/parser/treesitter.go`).
+2. Add a query to `internal/parser/queries.go`.
+3. Map the file extensions in `internal/parser/detect.go`.
+4. Add a test that extracts symbols from a sample file.
 
 ### Adding a new embedding provider
 

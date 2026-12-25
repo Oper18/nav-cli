@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Oper18/nav-cli/config"
 	"gopkg.in/yaml.v3"
-	"nav/config"
 )
 
 // ShowConfigYAML loads the current configuration and renders it as YAML.

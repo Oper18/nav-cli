@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/spf13/cobra"
 )
@@ -21,6 +22,8 @@ func Execute() {
 }
 
 func init() {
+	rootCmd.Version = buildVersion()
+
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(indexCmd)
 	rootCmd.AddCommand(searchCmd)
@@ -42,4 +45,12 @@ func init() {
 
 	repoCmd.AddCommand(repoFetchCmd)
 	repoCmd.AddCommand(repoCleanBranchesCmd)
+}
+
+// buildVersion reads the version Go stamps from git tags at build time.
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
 }

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"nav/internal/db"
+	"github.com/Oper18/nav-cli/internal/db"
 )
 
 // migratedProjects tracks which projects this process has already attempted

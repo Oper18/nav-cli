@@ -6,10 +6,10 @@ import (
 	"sort"
 	"time"
 
-	"nav/config"
-	"nav/internal/db"
-	"nav/internal/db/qdrant"
-	"nav/internal/llm"
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/llm"
 )
 
 // SearchOptions configures a semantic search against a project's indexed

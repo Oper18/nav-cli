@@ -7,10 +7,10 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/hook"
+	"github.com/Oper18/nav-cli/internal/services"
 	"github.com/spf13/cobra"
-	"nav/config"
-	"nav/internal/hook"
-	"nav/internal/services"
 )
 
 // ---------------------------------------------------------------------------

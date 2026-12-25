@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"nav/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
 )
 
 const minLines = 3
@@ -198,5 +198,18 @@ func ExtractSymbols(ctx context.Context, repoRoot, filePath, branch string) ([]S
 		symbols = append(symbols, sym)
 	}
 
-	return symbols, nil
+	return numberDuplicates(symbols), nil
+}
+
+// numberDuplicates suffixes repeated names so each keeps its own index entry.
+func numberDuplicates(symbols []Symbol) []Symbol {
+	count := make(map[string]int, len(symbols))
+	for i := range symbols {
+		name := symbols[i].Symbol
+		count[name]++
+		if n := count[name]; n > 1 {
+			symbols[i].Symbol = name + "#" + strconv.Itoa(n)
+		}
+	}
+	return symbols
 }

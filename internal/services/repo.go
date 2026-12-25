@@ -8,8 +8,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"nav/config"
-	"nav/internal/db"
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/db"
 )
 
 // FetchAll runs `git fetch --all --prune` against repoPath, streaming its

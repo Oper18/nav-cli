@@ -2,10 +2,7 @@ package db
 
 import "fmt"
 
-// Chunk is one row of the chunks manifest: the embedded state of a single
-// Qdrant point. ChunkID is always qdrant.ID(branch, symbol, chunkNumber) —
-// the manifest piggybacks on the ID scheme Qdrant already uses to
-// disambiguate points, it never invents a second one.
+// Chunk is one manifest row; ChunkID is the qdrant.ID of its point.
 type Chunk struct {
 	ChunkID      string
 	File         string

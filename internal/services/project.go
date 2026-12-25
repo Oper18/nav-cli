@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"nav/config"
+	"github.com/Oper18/nav-cli/config"
 )
 
 // ResolveProject determines the project name and repository path for a

@@ -6,9 +6,9 @@ import (
 	"os"
 	"sort"
 
-	"nav/internal/db"
-	"nav/internal/db/qdrant"
-	"nav/internal/parser"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 // reuseEmbeddings copies already-computed summaries and vectors for dirty
@@ -67,7 +67,7 @@ func reuseEmbeddings(ctx context.Context, qc *db.Client, collection, project, re
 			sym.BusinessContext = first.BusinessContext
 			sym.Responsibilities = first.Responsibilities
 			for _, p := range got {
-				p.ID = qdrant.ID(branch, sym.Symbol, p.Payload.ChunkNumber)
+				p.ID = qdrant.ID(branch, sym.FilePath, sym.Symbol, p.Payload.ChunkNumber)
 				p.Payload.Branch = branch
 				points = append(points, p)
 			}

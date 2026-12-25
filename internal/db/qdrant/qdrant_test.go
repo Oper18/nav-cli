@@ -61,12 +61,18 @@ func TestBuildEmbedChunks_ZeroBudgetDisablesSplitting(t *testing.T) {
 }
 
 func TestID_ChunkDisambiguates(t *testing.T) {
-	a := ID("main", "Foo", 0)
-	b := ID("main", "Foo", 1)
+	a := ID("main", "a.go", "Foo", 0)
+	b := ID("main", "a.go", "Foo", 1)
 	if a == b {
 		t.Errorf("ID should differ by chunk number, both = %s", a)
 	}
-	if a != ID("main", "Foo", 0) {
+	if a != ID("main", "a.go", "Foo", 0) {
 		t.Errorf("ID should be deterministic for the same inputs")
+	}
+}
+
+func TestIDSeparatesSameSymbolInDifferentFiles(t *testing.T) {
+	if ID("b", "a.py", "Meta", 0) == ID("b", "c.py", "Meta", 0) {
+		t.Error("same-named symbols in different files must not share an ID")
 	}
 }

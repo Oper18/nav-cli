@@ -1,4 +1,4 @@
-module nav
+module github.com/Oper18/nav-cli
 
 go 1.25.0
 

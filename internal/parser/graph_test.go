@@ -11,7 +11,7 @@ const goGraphFixture = `package fixture
 
 import (
 	"fmt"
-	q "nav/internal/db/qdrant"
+	q "github.com/Oper18/nav-cli/internal/db/qdrant"
 )
 
 type Reader interface {
@@ -103,7 +103,7 @@ func TestBuildFileNodesGoStructural(t *testing.T) {
 
 func TestExtractFileImports(t *testing.T) {
 	refs := ExtractFileImports(LangGo, []byte(goGraphFixture))
-	want := map[string]string{"fmt": "fmt", "q": "nav/internal/db/qdrant"}
+	want := map[string]string{"fmt": "fmt", "q": "github.com/Oper18/nav-cli/internal/db/qdrant"}
 	got := map[string]string{}
 	for _, r := range refs {
 		got[r.Alias] = r.Path

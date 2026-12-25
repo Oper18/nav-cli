@@ -3,8 +3,8 @@ package cli
 import (
 	"fmt"
 
+	"github.com/Oper18/nav-cli/internal/services"
 	"github.com/spf13/cobra"
-	"nav/internal/services"
 )
 
 // ---------------------------------------------------------------------------

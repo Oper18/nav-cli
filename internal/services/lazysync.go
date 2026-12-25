@@ -13,11 +13,11 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
-	"nav/config"
-	"nav/internal/db"
-	"nav/internal/db/qdrant"
-	"nav/internal/llm"
-	"nav/internal/parser"
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/llm"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 // LazySyncResult summarises what a lazy sync run did.
@@ -456,7 +456,6 @@ func syncFiles(ctx context.Context, sdb *db.DB, project, repoPath, branch string
 		return LazySyncResult{DryRun: true, ChunksEmbedded: len(diff.dirty), ChunksRemoved: len(diff.staleChunks)}, nil
 	}
 
-	var points []qdrant.Point
 	var qdrantClient *db.Client
 
 	if len(diff.dirty) > 0 || len(diff.staleChunks) > 0 || hasAnyOldChunks(diff) {
@@ -473,89 +472,8 @@ func syncFiles(ctx context.Context, sdb *db.DB, project, repoPath, branch string
 		}
 	}
 
-	reusedPoints, nReused := reuseEmbeddings(ctx, qdrantClient, collection, project, repoPath, branch, &diff)
-	if len(reusedPoints) > 0 {
-		if err := qdrantClient.Upsert(ctx, collection, reusedPoints); err != nil {
-			return LazySyncResult{}, fmt.Errorf("upserting reused points: %w", err)
-		}
-	}
-	fresh := diff.dirty[nReused:]
-
-	if len(fresh) > 0 {
-		llmClient := llm.NewClientWithEmbedTimeout(creds.OpenRouterAPIKey, cfg.LLM.Model, cfg.LLM.FallbackModels,
-			time.Duration(cfg.LLM.RequestTimeout)*time.Second,
-			time.Duration(cfg.Embedding.RequestTimeout)*time.Second,
-			time.Duration(cfg.LLM.ReadmeTimeout)*time.Second)
-		llmClient.SetEmbedDimensions(cfg.Embedding.Dimension)
-		llmClient.SetEmbedProviders(cfg.Embedding.ProviderOnly)
-
-		readme, readmeErr := config.ReadProjectReadme(project)
-		if readmeErr != nil {
-			fmt.Fprintf(os.Stderr, "nav: warn: reading project readme: %v\n", readmeErr)
-		}
-		readmeContext := capRunes(readme, readmeContextCap)
-
-		points, err = embedAndUpsertSymbols(ctx, cfg, llmClient, qdrantClient, collection, readmeContext, cfg.Indexing.Concurrency, fresh)
-		if err != nil {
-			return LazySyncResult{}, err
-		}
-	}
-	points = append(reusedPoints, points...)
-
-	// Reconcile chunk counts: a re-embedded symbol may now span a different
-	// number of chunks than before, so any of its old chunk ids missing from
-	// the freshly produced set are orphaned and must be removed too.
-	newIDsBySymbol := make(map[string]map[string]bool)
-	for _, p := range points {
-		key := symbolKey(p.Payload.FilePath, p.Payload.Symbol)
-		if newIDsBySymbol[key] == nil {
-			newIDsBySymbol[key] = make(map[string]bool)
-		}
-		newIDsBySymbol[key][p.ID] = true
-	}
-	var deleteIDs []string
-	for key, oldIDs := range diff.oldChunkIDs {
-		newSet := newIDsBySymbol[key]
-		for _, old := range oldIDs {
-			if !newSet[old] {
-				deleteIDs = append(deleteIDs, old)
-			}
-		}
-	}
-	for _, row := range diff.staleChunks {
-		deleteIDs = append(deleteIDs, row.ChunkID)
-	}
-
-	if len(deleteIDs) > 0 && qdrantClient != nil {
-		if err := qdrantClient.Delete(ctx, collection, deleteIDs); err != nil {
-			return LazySyncResult{}, fmt.Errorf("deleting stale points: %w", err)
-		}
-	}
-
-	// Every SQLite write — manifest and graph — commits atomically, so the
-	// index and the knowledge graph can never drift apart from each other.
-	err = sdb.WithTx(func(tx *sql.Tx) error {
-		now := time.Now().Unix()
-
-		for _, p := range points {
-			key := symbolKey(p.Payload.FilePath, p.Payload.Symbol)
-			if err := db.UpsertChunk(tx, db.Chunk{
-				ChunkID:      p.ID,
-				File:         p.Payload.FilePath,
-				Symbol:       p.Payload.Symbol,
-				ContentHash:  diff.hashOf[key],
-				EmbeddedHash: diff.hashOf[key],
-				UpdatedAt:    now,
-			}); err != nil {
-				return err
-			}
-		}
-		for _, id := range deleteIDs {
-			if err := db.DeleteChunk(tx, id); err != nil {
-				return err
-			}
-		}
-
+	// The graph needs no LLM, so write it first and a killed sync loses none.
+	if err := sdb.WithTx(func(tx *sql.Tx) error {
 		dirtyByFile := make(map[string][]parser.Symbol, len(fileSymbols))
 		for _, s := range diff.dirty {
 			dirtyByFile[s.FilePath] = append(dirtyByFile[s.FilePath], s)
@@ -575,6 +493,84 @@ func syncFiles(ctx context.Context, sdb *db.DB, project, repoPath, branch string
 			}
 		}
 
+		return nil
+	}); err != nil {
+		return LazySyncResult{}, fmt.Errorf("committing graph: %w", err)
+	}
+
+	removeIDs := func(ids []string) error {
+		if len(ids) == 0 || qdrantClient == nil {
+			return nil
+		}
+		return qdrantClient.Delete(ctx, collection, ids)
+	}
+	removed := 0
+	commit := func(symbols []parser.Symbol, points []qdrant.Point) error {
+		n, err := commitSymbols(sdb, &diff, symbols, points, removeIDs)
+		removed += n
+		return err
+	}
+
+	reusedPoints, nReused := reuseEmbeddings(ctx, qdrantClient, collection, project, repoPath, branch, &diff)
+	if len(reusedPoints) > 0 {
+		if err := purgeUntracked(ctx, qdrantClient, collection, branch, diff, diff.dirty[:nReused]); err != nil {
+			return LazySyncResult{}, err
+		}
+		if err := qdrantClient.Upsert(ctx, collection, reusedPoints); err != nil {
+			return LazySyncResult{}, fmt.Errorf("upserting reused points: %w", err)
+		}
+		if err := commit(diff.dirty[:nReused], reusedPoints); err != nil {
+			return LazySyncResult{}, err
+		}
+	}
+	fresh := diff.dirty[nReused:]
+	embedded := 0
+
+	if len(fresh) > 0 {
+		llmClient := llm.NewClientWithEmbedTimeout(creds.OpenRouterAPIKey, cfg.LLM.Model, cfg.LLM.FallbackModels,
+			time.Duration(cfg.LLM.RequestTimeout)*time.Second,
+			time.Duration(cfg.Embedding.RequestTimeout)*time.Second,
+			time.Duration(cfg.LLM.ReadmeTimeout)*time.Second)
+		llmClient.SetEmbedDimensions(cfg.Embedding.Dimension)
+		llmClient.SetEmbedProviders(cfg.Embedding.ProviderOnly)
+
+		readme, readmeErr := config.ReadProjectReadme(project)
+		if readmeErr != nil {
+			fmt.Fprintf(os.Stderr, "nav: warn: reading project readme: %v\n", readmeErr)
+		}
+		readmeContext := capRunes(readme, readmeContextCap)
+
+		embed := func(batch []parser.Symbol) ([]qdrant.Point, error) {
+			if err := purgeUntracked(ctx, qdrantClient, collection, branch, diff, batch); err != nil {
+				return nil, err
+			}
+			points, err := embedAndUpsertSymbols(ctx, cfg, llmClient, qdrantClient, collection, readmeContext, cfg.Indexing.Concurrency, batch)
+			embedded += len(points)
+			return points, err
+		}
+		if err := syncInBatches(fresh, syncBatchSize, embed, commit); err != nil {
+			return LazySyncResult{}, err
+		}
+	}
+
+	var staleIDs []string
+	for _, row := range diff.staleChunks {
+		staleIDs = append(staleIDs, row.ChunkID)
+	}
+	if err := removeIDs(staleIDs); err != nil {
+		return LazySyncResult{}, fmt.Errorf("deleting stale points: %w", err)
+	}
+
+	// The sync markers move only once every batch has been committed.
+	err = sdb.WithTx(func(tx *sql.Tx) error {
+		now := time.Now().Unix()
+
+		for _, id := range staleIDs {
+			if err := db.DeleteChunk(tx, id); err != nil {
+				return err
+			}
+		}
+
 		if head := HeadCommit(repoPath); head != "" {
 			if err := db.SetMeta(tx, metaLastSyncHead, head); err != nil {
 				return err
@@ -591,7 +587,7 @@ func syncFiles(ctx context.Context, sdb *db.DB, project, repoPath, branch string
 		return LazySyncResult{}, fmt.Errorf("committing sync: %w", err)
 	}
 
-	return LazySyncResult{ChunksEmbedded: len(points) - len(reusedPoints), ChunksRemoved: len(deleteIDs)}, nil
+	return LazySyncResult{ChunksEmbedded: embedded, ChunksRemoved: removed + len(staleIDs)}, nil
 }
 
 func hasAnyOldChunks(diff symbolDiff) bool {
@@ -868,3 +864,91 @@ func qdrantBranchChecker(project string) (has func(branch string) bool, closeFn 
 
 // qdrantBranchCheckTimeout keeps an unreachable Qdrant from stalling a hook.
 const qdrantBranchCheckTimeout = 2 * time.Second
+
+// syncBatchSize bounds how much work a killed hook can lose.
+const syncBatchSize = 20
+
+// syncInBatches embeds and commits symbols a batch at a time.
+func syncInBatches(symbols []parser.Symbol, size int, embed func([]parser.Symbol) ([]qdrant.Point, error), commit func([]parser.Symbol, []qdrant.Point) error) error {
+	for start := 0; start < len(symbols); start += size {
+		batch := symbols[start:min(start+size, len(symbols))]
+		points, err := embed(batch)
+		if err != nil {
+			return err
+		}
+		if err := commit(batch, points); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commitSymbols records embedded symbols and drops the chunk ids they replace.
+func commitSymbols(sdb *db.DB, diff *symbolDiff, symbols []parser.Symbol, points []qdrant.Point, deleteIDs func([]string) error) (int, error) {
+	current := make(map[string]bool, len(points))
+	for _, p := range points {
+		current[p.ID] = true
+	}
+	var obsolete []string
+	byFile := make(map[string][]parser.Symbol)
+	for _, sym := range symbols {
+		byFile[sym.FilePath] = append(byFile[sym.FilePath], sym)
+		for _, old := range diff.oldChunkIDs[symbolKey(sym.FilePath, sym.Symbol)] {
+			if !current[old] {
+				obsolete = append(obsolete, old)
+			}
+		}
+	}
+	if err := deleteIDs(obsolete); err != nil {
+		return 0, fmt.Errorf("deleting replaced points: %w", err)
+	}
+
+	err := sdb.WithTx(func(tx *sql.Tx) error {
+		now := time.Now().Unix()
+		for _, p := range points {
+			hash := diff.hashOf[symbolKey(p.Payload.FilePath, p.Payload.Symbol)]
+			if err := db.UpsertChunk(tx, db.Chunk{
+				ChunkID:      p.ID,
+				File:         p.Payload.FilePath,
+				Symbol:       p.Payload.Symbol,
+				ContentHash:  hash,
+				EmbeddedHash: hash,
+				UpdatedAt:    now,
+			}); err != nil {
+				return err
+			}
+		}
+		for _, id := range obsolete {
+			if err := db.DeleteChunk(tx, id); err != nil {
+				return err
+			}
+		}
+		// Summaries exist only now, after the graph was first written.
+		for rel, syms := range byFile {
+			for _, n := range parser.DirtySymbolNodes(rel, syms) {
+				if err := db.UpsertNode(tx, db.Node{ID: n.ID, Kind: n.Kind, Name: n.Name, File: n.File, Line: n.Line, Summary: n.Summary}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("committing batch: %w", err)
+	}
+	return len(obsolete), nil
+}
+
+// purgeUntracked drops points the manifest has no id for, e.g. from nav index.
+func purgeUntracked(ctx context.Context, qc *db.Client, collection, branch string, diff symbolDiff, symbols []parser.Symbol) error {
+	for _, sym := range symbols {
+		if len(diff.oldChunkIDs[symbolKey(sym.FilePath, sym.Symbol)]) > 0 {
+			continue
+		}
+		filter := map[string]string{"branch": branch, "file_path": sym.FilePath, "symbol": sym.Symbol}
+		if err := qc.DeleteByFilter(ctx, collection, filter); err != nil {
+			return fmt.Errorf("clearing old points for %s: %w", sym.Symbol, err)
+		}
+	}
+	return nil
+}

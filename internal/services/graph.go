@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"nav/internal/db"
-	"nav/internal/parser"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 // graphSummaryCharBudget caps `nav graph summary` at roughly 1000 tokens

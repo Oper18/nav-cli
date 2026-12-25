@@ -11,11 +11,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"nav/config"
-	"nav/internal/db"
-	"nav/internal/db/qdrant"
-	"nav/internal/llm"
-	"nav/internal/parser"
+	"github.com/Oper18/nav-cli/config"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/llm"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 // ProjectExists reports whether project already has an index — i.e. whether
@@ -285,8 +285,20 @@ func IndexSpecificFiles(
 
 	// 10. Summarise, embed, and upsert every extracted symbol.
 	readmeContext := capRunes(projectReadme, readmeContextCap)
-	if _, err := embedAndUpsertSymbols(ctx, cfg, llmClient, qdrantClient, collection, readmeContext, concurrency, allSymbols); err != nil {
+	points, err := embedAndUpsertSymbols(ctx, cfg, llmClient, qdrantClient, collection, readmeContext, concurrency, allSymbols)
+	if err != nil {
 		return err
+	}
+
+	// A full run covers every file, so old-ID points are now duplicates.
+	if specificFiles == nil && !extend {
+		legacyIDs := make([]string, len(points))
+		for i, p := range points {
+			legacyIDs[i] = qdrant.LegacyID(branch, p.Payload.Symbol, p.Payload.ChunkNumber)
+		}
+		if err := qdrantClient.Delete(ctx, collection, legacyIDs); err != nil {
+			fmt.Fprintf(os.Stderr, "warn: clearing old points: %v\n", err)
+		}
 	}
 
 	fmt.Printf("Indexed %d symbols from %d files\n", len(allSymbols), len(fileSet))
@@ -324,7 +336,7 @@ func filterExistingSymbols(ctx context.Context, cfg *config.Config, creds *confi
 
 	ids := make([]string, len(symbols))
 	for i, sym := range symbols {
-		ids[i] = qdrant.ID(branch, sym.Symbol, 0)
+		ids[i] = qdrant.ID(branch, sym.FilePath, sym.Symbol, 0)
 	}
 	existingIDs, err := qc.ExistingIDs(ctx, collection, ids)
 	if err != nil {
@@ -338,6 +350,16 @@ func filterExistingSymbols(ctx context.Context, cfg *config.Config, creds *confi
 		}
 		filtered = append(filtered, sym)
 	}
+
+	legacyIDs := make([]string, len(filtered))
+	for i, sym := range filtered {
+		legacyIDs[i] = qdrant.LegacyID(branch, sym.Symbol, 0)
+	}
+	stored, err := qc.Retrieve(ctx, collection, legacyIDs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("checking old points in %q: %w", collection, err)
+	}
+	filtered = dropLegacyIndexed(branch, filtered, stored)
 	return filtered, len(symbols) - len(filtered), nil
 }
 
@@ -520,7 +542,7 @@ func embedAndUpsertSymbols(
 		payload.ChunkNumber = ref.number
 		payload.ChunkCount = ref.count
 		points[i] = qdrant.Point{
-			ID:      qdrant.ID(sym.Branch, sym.Symbol, ref.number),
+			ID:      qdrant.ID(sym.Branch, sym.FilePath, sym.Symbol, ref.number),
 			Vector:  vectors[i],
 			Payload: payload,
 		}
@@ -759,4 +781,17 @@ func capRunes(s string, max int) string {
 		return s
 	}
 	return string(runes[:max])
+}
+
+// dropLegacyIndexed removes symbols already stored under their old ID.
+func dropLegacyIndexed(branch string, symbols []parser.Symbol, stored map[string]qdrant.Point) []parser.Symbol {
+	kept := make([]parser.Symbol, 0, len(symbols))
+	for _, sym := range symbols {
+		p, ok := stored[qdrant.LegacyID(branch, sym.Symbol, 0)]
+		if ok && p.Payload.FilePath == sym.FilePath {
+			continue
+		}
+		kept = append(kept, sym)
+	}
+	return kept
 }

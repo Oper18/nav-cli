@@ -3,14 +3,16 @@ package services
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"nav/internal/db"
-	"nav/internal/parser"
+	"github.com/Oper18/nav-cli/internal/db"
+	"github.com/Oper18/nav-cli/internal/db/qdrant"
+	"github.com/Oper18/nav-cli/internal/parser"
 )
 
 func TestDiffSymbols(t *testing.T) {
@@ -532,4 +534,106 @@ func TestUpdateFileGraphOnlyTouchesDirtySymbols(t *testing.T) {
 	if !ok || foo.Summary == "old foo" {
 		t.Errorf("Foo's node should have been refreshed (it was dirty); summary = %q", foo.Summary)
 	}
+}
+
+func TestInterruptedSyncKeepsCommittedBatches(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	sdb, err := db.Open("p", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sdb.Close()
+
+	files := map[string][]parser.Symbol{}
+	for _, f := range []string{"a.go", "b.go", "c.go"} {
+		s := mkSymbol("Meta", "func Meta() { // "+f+"\n}")
+		s.FilePath = f
+		files[f] = []parser.Symbol{s}
+	}
+	runSync := func(failAt int) error {
+		diff, err := diffSymbols(sdb, files, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		embed := func(batch []parser.Symbol) ([]qdrant.Point, error) {
+			if calls++; calls == failAt {
+				return nil, errors.New("killed")
+			}
+			return fakePoints(batch), nil
+		}
+		commit := func(batch []parser.Symbol, points []qdrant.Point) error {
+			_, err := commitSymbols(sdb, &diff, batch, points, func([]string) error { return nil })
+			return err
+		}
+		return syncInBatches(diff.dirty, 1, embed, commit)
+	}
+	dirtyCount := func() int {
+		diff, err := diffSymbols(sdb, files, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(diff.dirty)
+	}
+
+	if err := runSync(2); err == nil {
+		t.Fatal("expected the second batch to fail")
+	}
+	if got := dirtyCount(); got != 2 {
+		t.Errorf("dirty after interrupted sync = %d, want 2", got)
+	}
+	if err := runSync(0); err != nil {
+		t.Fatal(err)
+	}
+	if got := dirtyCount(); got != 0 {
+		t.Errorf("dirty after resumed sync = %d, want 0", got)
+	}
+}
+
+func TestCommitSymbolsDropsReplacedChunkIDs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	sdb, err := db.Open("p", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sdb.Close()
+	old := db.Chunk{ChunkID: "legacy", File: "a.go", Symbol: "Foo", ContentHash: "x", EmbeddedHash: "x"}
+	if err := db.UpsertChunk(sdb, old); err != nil {
+		t.Fatal(err)
+	}
+
+	sym := mkSymbol("Foo", "func Foo() {}")
+	sym.FilePath = "a.go"
+	diff, err := diffSymbols(sdb, map[string][]parser.Symbol{"a.go": {sym}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deleted []string
+	removed, err := commitSymbols(sdb, &diff, diff.dirty, fakePoints(diff.dirty), func(ids []string) error {
+		deleted = ids
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ChunksForFile(sdb, "a.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 || len(deleted) != 1 || deleted[0] != "legacy" {
+		t.Errorf("removed = %d, deleted = %v, want the legacy id", removed, deleted)
+	}
+	if len(rows) != 1 || rows[0].ChunkID == "legacy" {
+		t.Errorf("rows = %v, want only the new chunk id", rows)
+	}
+}
+
+// fakePoints builds one point per symbol the way the embed step does.
+func fakePoints(symbols []parser.Symbol) []qdrant.Point {
+	points := make([]qdrant.Point, len(symbols))
+	for i, s := range symbols {
+		points[i] = qdrant.Point{ID: qdrant.ID("main", s.FilePath, s.Symbol, 0), Payload: s.Payload}
+		points[i].Payload.ChunkCount = 1
+	}
+	return points
 }
